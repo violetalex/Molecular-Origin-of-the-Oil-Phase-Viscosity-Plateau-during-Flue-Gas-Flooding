@@ -1,0 +1,92 @@
+# =====================================================================
+# production_berendsen.in —— Phase 1 Stage B 生产（Berendsen z-only NPT @148 + 逐帧 dump 重居中）
+#   2026-10-25，闸门 v5(Berendsen) 判 PASS(带保留) 后定稿的生产配方。
+#   定谳链: v5 实测 Berendsen 一阶恒压单调压缩 160→132 Å、无活塞振荡、Pzz=143.4
+#   (G1 PASS)、盒漂移 0.118%/ns(G4 PASS)、油板完整(G5 PASS)、气相 ~141–145 atm
+#   (dump 口径，Z≈0.97 后 ~141，G2/G3 在 ±15 容差内)。自由油板质心振荡 ±35 Å
+#   使 100 ps ave/chunk 剖面被抹宽(裁判偏低 ~135)，故生产加逐帧 dump(每 50 ps)
+#   → 后处理逐帧重居中到油质心，彻底消除抹宽(纯测量修复，不改物理)。
+# 与 gate_v5_berendsen.in 的差异: ① 加 dump pdump 逐帧(重居中源)；② run 长
+#   ${nsteps}(生产 16 ns)；③ 加 restart 每 1 ns 断点；④ 加 write_restart 末态。
+# 协议: phase1_protocol.md §5；Stage A = gate_verify_v4.in(末态 gate_v4_relax.restart)。
+# 本文件: read_restart gate_v4_relax.restart → NVT 沉降 100 ps(吸 refix 瞬态) →
+#   Berendsen NPT z@148(modulus 148) ${nsteps} ps → 归档 + 逐帧 dump。
+# 压强口径: fix_modify baro press p_new (c_p_new[3]=Pzz)，与 F5/v5 一致。
+# 允许 WARNING（仅此一条、一次性、启动期）: Cannot count rigid body degrees-
+#   of-freedom before bodies are fully initialized。
+# -var: settle(默认100000) nsteps(默认16000000) T(350) prefix(production)
+#   dump_every(50000=50 ps) seed(1001，仅记录用；restart 已含速度)
+# 用法(cwd=cases/<case>):
+#   lmp -in ../phase1_gas_oil/production_berendsen.in -var prefix <case>_r1 \
+#       -var nsteps 16000000 -log log_r1.lammps
+# =====================================================================
+
+variable        settle      index 100000
+variable        nsteps      index 16000000
+variable        T           index 350.0
+variable        seed        index 1001
+variable        prefix      index production
+variable        dump_every  index 50000
+
+include         ../common/settings.mod
+package         omp 4
+kspace_style    pppm 1.0e-4
+
+read_restart    gate_v4_relax.restart
+include         ../common/coeff.mod
+
+group rigid_g type 3 4 9 10 11 15 16
+group fluid   type 3 4 5 6 7 8 9 10 11 15 16
+group soft    type 5 6 7 8
+group oil     type 5 6 10 11
+group co2     type 7 8
+group n2      type 9 15
+
+# ---- 刚体序约束: rigid fix 先定义；reinit no 维持 restart 体结构跨 run 不变 ----
+fix rigid_all rigid_g rigid/nvt/small molecule temp ${T} ${T} 100.0 reinit no
+
+# ---- 压强口径（restart 不保存 computes，重定义；c_p_new[3]=Pzz）----
+compute p_new    all pressure thermo_temp
+compute p_all    all pressure NULL virial
+compute p_kin    all pressure thermo_temp ke
+compute p_ks     all pressure NULL kspace
+compute p_fixv   all pressure NULL fix
+
+thermo          1000
+thermo_style    custom step temp press c_p_new[3] c_p_new[1] c_p_all c_p_kin c_p_ks c_p_fixv vol lx ly lz density
+
+# ---- Seg0: NVT 沉降 100 ps（吸收 refix 瞬态；Pzz → ~120 稳态噪声）----
+fix nvt_soft soft nvt temp ${T} ${T} 100.0
+run             ${settle}
+unfix nvt_soft
+
+# ---- 逐帧 dump（重居中源；每 ${dump_every} 步=50 ps；不 sort 省机时）----
+dump pdump all custom ${dump_every} ${prefix}_frames.dump id mol type x y z
+
+# ---- 剖面采样（100 ps/块，ave/chunk 1000 100 100000；保留作交叉验证，
+#   逐帧重居中为生产主口径）----
+compute c_oil oil chunk/atom bin/1d z 0.0 1.0
+compute c_co2 co2 chunk/atom bin/1d z 0.0 1.0
+compute c_n2  n2  chunk/atom bin/1d z 0.0 1.0
+fix p_oil all ave/chunk 1000 100 100000 c_oil density/number file ${prefix}_oil.dat
+fix p_co2 all ave/chunk 1000 100 100000 c_co2 density/number file ${prefix}_co2.dat
+fix p_n2  all ave/chunk 1000 100 100000 c_n2  density/number file ${prefix}_n2.dat
+
+# ---- 每 1 ns 断点（主窗内；续跑唯一入口）----
+restart         1000000 ${prefix}.r1 ${prefix}.r2
+
+# ---- Seg1: Berendsen z-only NPT @148（一阶恒压，无活塞惯性；软组恒温，
+#   rigid 由 rigid_all 恒温）。modulus 148=气相理想气体体模量≈P。----
+fix nvt_soft soft nvt temp ${T} ${T} 100.0
+fix baro all press/berendsen z 148.0 148.0 2000.0 modulus 148.0
+fix_modify      baro press p_new
+run             ${nsteps}
+unfix nvt_soft
+unfix baro
+
+# ---- 归档（write_data/restart 仅存档/续跑；禁用作统计）----
+undump pdump
+write_restart   ${prefix}.restart
+write_data      ${prefix}_final.data
+write_dump      all custom ${prefix}_final.dump id mol type x y z modify sort id
+print           "PRODUCTION_DONE prefix=${prefix} nsteps=${nsteps}"

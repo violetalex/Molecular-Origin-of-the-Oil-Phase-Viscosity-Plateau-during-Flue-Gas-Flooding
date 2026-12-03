@@ -1,0 +1,28 @@
+# =====================================================================
+# in.shear —— 死油 SLLOD NEMD 黏度案例封装（每档率一次调用，fresh 起跑）
+# 运行（在 cases/dead_oil_visc/ 目录下；-var 覆盖默认档位）:
+#   lmp -in in.shear -log log_shear_3e9_r1.lammps \
+#       -var srate 3e9 -var nsteps 350000 -var seed 3001 -var prefix dead_oil_3e9_r1
+# 档位表（总应变 gamma≈2，2 fs 步长；1e11 禁用——nvt/sllod 极高率恒温器失真）:
+#   srate   nsteps     时长      墙钟预估(4线程)
+#   1e9     1000000    2.0 ns    ~34 min
+#   3e9     350000     0.7 ns    ~13 min
+#   1e10    100000     0.2 ns    ~4.2 min
+#   3e10    35000      70 ps     ~2.0 min
+# 建议重复（设计协议）：1e9x2 / 3e9x4 / 1e10x3 / 3e10x3；seed 按档内序号递增
+# 提取（在项目根目录）: python post/extract_viscosity.py \
+#   cases/dead_oil_visc/log_shear_*.lammps --out results/visc_benchmark_report.md
+# =====================================================================
+# 注意: -var 命令行覆盖创建的是 index 型变量，脚本内一律用 index 声明（string 会报
+# "Cannot redefine variable as a different style"）；本机实测 -var 优先于脚本定义
+variable srate       index 3e9
+variable nsteps      index 350000
+variable seed        index 3001
+variable T           index 350.0
+variable omp_threads index 4
+variable thermo_freq index 100       # 每 0.2 ps 采样
+variable dump_freq   index 10000     # 轨迹每 20 ps
+variable eq_steps    index 25000     # 起跑 NVT 50 ps（去种子记忆）
+variable data_file   index dead_oil_npt.data
+variable prefix      index dead_oil_3e9_r1
+include ../common/shear.template

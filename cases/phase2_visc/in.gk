@@ -1,0 +1,28 @@
+# =====================================================================
+# in.gk —— Phase 2 均相 bulk 油+CO2 Green-Kubo 黏度案例封装
+# 运行（在 cases/phase2_visc/ 目录下）:
+#   lmp -in in.gk -log log_x04_r1.lammps \
+#       -var data_file data_x04.bulk -var prefix x04_r1 -var seed 1001
+# -var 覆盖默认；各点 data_x*.bulk 由 build/build_visc_phase2.py 构建。
+# 档位表（n_oil=200, ~2730 原子, 4 线程实测 ~500+ 步/s）:
+#   equil 100 ps / NPT 0.5 ns / NVT 50 ps / NVE GK 1.0 ns @ 2 fs
+# 提取（在项目根目录）: python post/gk_analyze.py --files
+#   cases/phase2_visc/x04_r*.gk2.dat --V <生产体积> --T 350
+# =====================================================================
+variable data_file index data_x00.bulk
+variable prefix    index x00_r1
+variable seed      index 1001
+variable T         index 350.0
+variable omp_threads index 4
+
+variable dt_prod   index 2.0
+variable has_charge index 1             # x00(纯油)=0，其余(含CO2)=1；runner 覆盖
+variable equil_steps index 50000      # 100 ps NVT
+variable npt_steps   index 250000     # 0.5 ns NPT @148 atm 定密度
+variable nvt_settle  index 25000      # 50 ps NVT 回稳
+variable prod_steps  index 500000     # 1.0 ns NVE GK 生产
+variable corr_window_short index 10000  # 20 ps（高频统计）
+variable corr_window_long  index 50000  # 100 ps（慢尾）
+variable restart_freq index 100000
+
+include ../common/gk_visc_phase2.template

@@ -1,0 +1,70 @@
+# =====================================================================
+# phase3_bulkwater.in —— §3.5 水膜屏障底层量：CO2 在水中扩散系数 D_CO2(water)
+#   350 K bulk 水(902) + CO2(27)，NVT 平衡 → NVE 生产测 CO2 分子质心 MSD。
+#   膜厚效应(10/20/50 Å 水膜)由解析式 t_diff = L^2/(2D) 给出（一维扩散）。
+# 复用 Phase 1 三段启动 + rigid_all 配方；soft 组(CO2 7 8)在 NVE 段自由扩散，
+# rigid 组(水)由 rigid/nvt 恒温 350 K。
+# 用法(cwd=cases/phase3_waterfilm):
+#   lmp -in phase3_bulkwater.in -var prefix bulk_r1 -var seed 1001 \
+#       -var nsteps 2000000 -log bulk/log_r1.lammps
+# 冒烟: -var nvt_steps 100 -var nsteps 100
+# =====================================================================
+
+variable        data_file    index bulk/data.bulk_water_co2
+variable        T            index 350.0
+variable        seed         index 1001
+variable        prefix       index bulk_r1
+variable        nsteps       index 2000000
+variable        nvt_steps    index 500000
+
+include         ../common/settings.mod
+kspace_style    pppm 1.0e-4
+
+read_data       ${data_file}
+include         ../common/coeff.mod
+
+group rigid_g type 3 4 9 10 11 15 16
+group fluid   type 3 4 5 6 7 8 9 10 11 15 16
+group soft    type 5 6 7 8
+group co2     type 7 8
+
+# ---- 三段启动（与 Phase 1 相同）----
+velocity fluid create ${T} ${seed} mom yes rot no dist gaussian
+fix hold rigid_g setforce 0.0 0.0 0.0
+minimize        1.0e-4 1.0e-4 10000 100000
+unfix hold
+
+timestep        0.1
+fix freeze_r rigid_g move linear 0.0 0.0 0.0
+velocity soft create ${T} ${seed} mom yes rot no dist gaussian
+fix soften soft nve/limit 0.05
+run             5000
+unfix freeze_r
+unfix soften
+
+timestep        1.0
+fix rigid_all rigid_g rigid/nvt/small molecule temp ${T} ${T} 100.0 reinit no
+variable n_rigid equal count(rigid_g)
+if "${n_rigid} > 0" then "velocity rigid_g create ${T} ${seed} mom yes rot no dist gaussian"
+run             1000
+
+compute p_new    all pressure thermo_temp
+thermo          1000
+thermo_style    custom step temp press c_p_new[3] c_p_new[1] vol lx ly lz density
+
+# ---- NVT 平衡（soft 组也恒温，让 CO2 平衡分布）----
+fix nvt_soft soft nvt temp ${T} ${T} 100.0
+run             ${nvt_steps}
+unfix nvt_soft
+
+# ---- NVE 生产：soft 组(CO2)自由扩散，rigid 组(水)由 rigid_all 恒温 ----
+# compute msd com yes = 分子质心 MSD；c_m_co2[1] 为总 MSD（Å²）
+compute m_co2 co2 msd com yes
+fix f_msd all ave/time 10 100 1000 c_m_co2[1] file ${prefix}_msd.dat
+
+run             ${nsteps}
+
+unfix f_msd
+write_restart   ${prefix}.restart
+write_data      ${prefix}_final.data
+print           "BULKWATER_DONE prefix=${prefix} nsteps=${nsteps}"

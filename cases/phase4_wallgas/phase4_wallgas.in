@@ -1,0 +1,65 @@
+# =====================================================================
+# phase4_wallgas.in —— §3.6 矿物表面 CO2/N2 吸附选择性
+#   壁面(石英/方解石，ClayFF 电荷，冻结) + 15% CO2 / 85% N2 超临界气相(350 K)。
+#   三段启动 → NVT 平衡 → NVT 采样，dump 气分子代表原子做 z 密度剖面，
+#   比较近壁 CO2 vs N2 富集度（矿物侧的 CO2 选择性，M2 的固相版）。
+# 用法(cwd=cases/phase4_wallgas/qtz_F15):
+#   lmp -in ../phase4_wallgas.in -var prefix r1 -var seed 1001 -log log_r1.lammps
+# 冒烟: -var nvt_steps 100 -var nsteps 100
+# =====================================================================
+
+variable        data_file    index data.wall_gas
+variable        T            index 350.0
+variable        seed         index 1001
+variable        prefix       index r1
+variable        nsteps       index 1000000
+variable        nvt_steps    index 500000
+
+include         ../../common/settings.mod
+kspace_style    pppm 1.0e-4
+
+read_data       ${data_file}
+include         ../../common/coeff.mod
+
+group wall    type 1 2 12 13 14
+group rigid_g type 3 4 9 10 11 15 16
+group fluid   type 3 4 5 6 7 8 9 10 11 15 16
+group soft    type 5 6 7 8
+group co2     type 7 8
+group n2      type 9 15
+
+# ---- 三段启动（wall 冻结，气自由；与 Phase 1 相同配方）----
+fix hold wall setforce 0.0 0.0 0.0
+velocity fluid create ${T} ${seed} mom yes rot no dist gaussian
+minimize        1.0e-4 1.0e-4 10000 100000
+
+timestep        0.1
+velocity soft create ${T} ${seed} mom yes rot no dist gaussian
+fix soften soft nve/limit 0.05
+run             5000
+unfix soften
+
+timestep        1.0
+fix rigid_all rigid_g rigid/nvt/small molecule temp ${T} ${T} 100.0 reinit no
+variable n_rigid equal count(rigid_g)
+if "${n_rigid} > 0" then "velocity rigid_g create ${T} ${seed} mom yes rot no dist gaussian"
+run             1000
+
+compute p_new    all pressure thermo_temp
+thermo          1000
+thermo_style    custom step temp press c_p_new[3] c_p_new[1] vol lx ly lz density
+
+# ---- NVT 平衡 + 采样（密度剖面为静态量，软/刚两组均恒温 350 K）----
+fix nvt_soft soft nvt temp ${T} ${T} 100.0
+
+# dump 气分子代表原子：CO2 的 C(type 7)=分子中心；N2 的 dummy(type 15)=分子中心
+dump d_gas fluid custom 1000 ${prefix}_gas.dump id type x y z
+dump_modify d_gas sort id
+
+run             ${nvt_steps}
+run             ${nsteps}
+
+undump d_gas
+write_restart   ${prefix}.restart
+write_data      ${prefix}_final.data
+print           "WALLGAS_DONE prefix=${prefix}"
