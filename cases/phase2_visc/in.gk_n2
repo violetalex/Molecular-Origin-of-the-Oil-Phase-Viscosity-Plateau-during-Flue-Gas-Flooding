@@ -1,0 +1,22 @@
+# in.gk_n2 —— 均相 bulk 油+N2 Green-Kubo 黏度（N2 减黏效应检查）
+# 用法(cwd=cases/phase2_visc):
+#   lmp -in in.gk_n2 -log log_n02_r1.lammps -var data_file data_n02.bulk \
+#       -var prefix n02_r1 -var seed 1001
+# dt=1 fs（N2 dummy 轻原子+硬键）；生产 5 ns。
+variable data_file index data_n02.bulk
+variable prefix    index n02_r1
+variable seed      index 1001
+variable T         index 350.0
+variable omp_threads index 4
+
+variable dt_prod   index 0.5
+variable has_charge index 1             # N2 带电 → PPPM
+variable equil_steps index 100000       # 100 ps NVT
+variable npt_steps   index 1000000      # 1 ns NPT @148 atm
+variable nvt_settle  index 50000        # 50 ps NVT
+variable prod_steps  index 5000000      # 5 ns NVE GK
+variable corr_window_short index 10000
+variable corr_window_long  index 50000
+variable restart_freq index 100000
+
+include ../common/gk_n2oil.template

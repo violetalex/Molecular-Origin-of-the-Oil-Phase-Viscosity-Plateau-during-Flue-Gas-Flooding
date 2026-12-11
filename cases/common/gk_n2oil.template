@@ -1,0 +1,67 @@
+# =====================================================================
+# gk_n2oil.template —— 均相 bulk 油+N2 的 Green-Kubo 平衡黏度（N2 减黏效应检查）
+#
+# 与 gk_visc_phase2.template 唯一差异：fluid 组含 N2（类型 9 N / 15 质心虚点）
+# 而非 CO2（7/8）。N2 柔性（与 CO2 柔性一致），dt=1 fs（dummy 轻原子+硬键需小步长）。
+# 其余协议（minimize→软化→NVT→NPT→NVT→NVE GK）与 CO2 完全一致。
+# =====================================================================
+
+include         ../common/settings.mod
+package         omp ${omp_threads}
+
+if "${has_charge} == 0" then "pair_style lj/cut/omp 12.0"
+if "${has_charge} == 1" then "kspace_style pppm 1.0e-4"
+
+read_data       ${data_file}
+include         ../common/coeff.mod
+
+group           fluid type 5 6 9 10 11 15   # 油(CH2/CH3/芳香)+N2(N/质心虚点)；甲苯环柔性
+
+velocity        fluid create ${T} ${seed} mom yes rot no dist gaussian
+
+minimize        1.0e-4 1.0e-4 10000 100000
+
+timestep        0.1
+fix             soften fluid nve/limit 0.05
+run             5000
+unfix           soften
+
+velocity        fluid create ${T} ${seed} mom yes rot no dist gaussian
+timestep        ${dt_prod}
+fix             preq fluid nvt temp ${T} ${T} 100.0
+run             ${equil_steps}
+unfix           preq
+
+fix             nptb fluid npt temp ${T} ${T} 100.0 iso 148.0 148.0 1000.0
+thermo          1000
+thermo_style    custom step temp press vol density lx ly lz
+run             ${npt_steps}
+unfix           nptb
+
+fix             preq2 fluid nvt temp ${T} ${T} 100.0
+run             ${nvt_settle}
+unfix           preq2
+
+reset_timestep 0
+fix             nve fluid nve
+
+compute         pv all pressure NULL virial
+variable        pxyy equal (c_pv[1]-c_pv[2])/2.0
+variable        pyzz equal (c_pv[2]-c_pv[3])/2.0
+
+thermo          ${corr_window_short}
+thermo_style    custom step temp press vol lx ly lz c_pv[4] c_pv[5] c_pv[6]
+thermo_modify   norm yes
+
+fix gk1 all ave/correlate 1 ${corr_window_short} ${corr_window_short} &
+    c_pv[4] c_pv[5] c_pv[6] v_pxyy v_pyzz &
+    type auto ave running start 0 file ${prefix}.gk1.dat
+fix gk2 all ave/correlate 1 ${corr_window_long} ${corr_window_long} &
+    c_pv[4] c_pv[5] c_pv[6] v_pxyy v_pyzz &
+    type auto ave running start 0 file ${prefix}.gk2.dat
+
+restart         ${restart_freq} ${prefix}.r1 ${prefix}.r2
+run             ${prod_steps}
+
+write_data      ${prefix}.final.data
+print "GK_N2_DONE prefix=${prefix} (V from last thermo 'vol' column)"

@@ -94,9 +94,9 @@ def combine(parsed_list):
 
 
 # ---------------------------------------------------------------------------
-def running_integral(td, Cm):
-    """梯形积分 S(t) [atm²·fs]。dt 取相邻 lag 间隔（Nevery×dt 恒定）。"""
-    dt = td[1] - td[0]
+def running_integral(td, Cm, dt_md):
+    """梯形积分 S(t) [atm²·fs]。dt = 相邻 lag 间隔 × MD 时间步长 dt_md。"""
+    dt = (td[1] - td[0]) * dt_md
     S = [0.0] * len(Cm)
     for i in range(1, len(Cm)):
         S[i] = S[i - 1] + 0.5 * (Cm[i - 1] + Cm[i]) * dt
@@ -104,15 +104,15 @@ def running_integral(td, Cm):
 
 
 # ---------------------------------------------------------------------------
-def exp_tail_fit(td, Cm, t0, t1):
+def exp_tail_fit(td, Cm, t0, t1, dt_md):
     """对 [t0, t1] (ps) 区间做 ln C = ln A - t/τ 线性回归。
 
     Returns: (A, tau_fs, r2, x_fit, y_fit) 或 None（区间无效/非正 C）。
     """
     xs, ys = [], []
     for t, c in zip(td, Cm):
-        if t0 <= t / PS_TO_FS <= t1 and c > 0:
-            xs.append(t / PS_TO_FS)
+        if t0 <= t * dt_md / PS_TO_FS <= t1 and c > 0:
+            xs.append(t * dt_md / PS_TO_FS)
             ys.append(math.log(c))
     if len(xs) < 3:
         return None
@@ -147,6 +147,7 @@ def main(argv=None):
     ap.add_argument("--files", nargs="+", required=True, help="gk1/gk2 输出文件（多文件=多副本，按 Ncount 加权）")
     ap.add_argument("--V", type=float, required=True, help="生产体积 [Å³]（NPT 标定后的实际值）")
     ap.add_argument("--T", type=float, default=350.0, help="温度 [K]")
+    ap.add_argument("--dt", type=float, default=1.0, help="MD 时间步长 [fs]（TimeDelta 是步数，须乘 dt 换算成时间）")
     ap.add_argument("--t0", type=float, default=None, help="指数尾拟合起点 [ps]")
     ap.add_argument("--t1", type=float, default=None, help="指数尾拟合终点 [ps]")
     args = ap.parse_args(argv)
@@ -154,12 +155,12 @@ def main(argv=None):
     parsed = [parse_gk(p) for p in args.files]
     td, nc, C = combine(parsed)
     Cm = [sum(C[k][j] for k in range(5)) / 5.0 for j in range(len(td))]
-    S, dt = running_integral(td, Cm)
+    S, dt = running_integral(td, Cm, args.dt)
     fac = eta_pas(args.V, args.T)
 
     print(f"# 文件: {', '.join(args.files)}  副本数: {len(parsed)}")
     print(f"# V = {args.V:.0f} A^3, T = {args.T:.0f} K, 前因子 = {fac:.4e} Pa·s/(atm²·fs)")
-    print(f"# 窗口 = {td[-1]/PS_TO_FS:.0f} ps, dt = {dt:.1f} fs, C(0) 5分量 = "
+    print(f"# 窗口 = {td[-1] * args.dt / PS_TO_FS:.0f} ps, dt = {dt:.1f} fs, C(0) 5分量 = "
           + " ".join(f"{C[k][0]:.1f}" for k in range(5)) + " atm^2")
     print("#   t[ps]      S[atm²·fs]   η[mPa·s]   Ncount   5分量均值C[atm²]")
     checkpoints = [0.5, 1, 2, 5, 10, 20, 30, 50, 80, 100, 200]
@@ -170,7 +171,7 @@ def main(argv=None):
         print(f"  {t_ps:7.1f}   {S[j]:12.4e}  {fac * S[j] * 1000:10.3f}  {nc[j]:8.0f}  {Cm[j]:12.2f}")
 
     if args.t0 is not None and args.t1 is not None:
-        fit = exp_tail_fit(td, Cm, args.t0, args.t1)
+        fit = exp_tail_fit(td, Cm, args.t0, args.t1, args.dt)
         if fit is None:
             print("# 尾拟合失败：区间内非正 C 或衰减方向错误（区间在噪声区），换 --t0/--t1")
         else:
